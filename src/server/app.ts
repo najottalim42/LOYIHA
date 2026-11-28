@@ -5,6 +5,7 @@ import { createAdminAuthRouter } from './routes/admin_auth.ts';
 import { createAdminDashboardRouter } from './routes/admin_dashboard.ts';
 import { createAdminSubscriptionsFinanceRouter } from './routes/admin_subscriptions_finance.ts';
 import { createAdminPlatformMonitoringRouter } from './routes/admin_platform_monitoring.ts';
+import { createStoreRouter } from './routes/store_routes.ts';
 
 export function createApiApp(db: DB) {
   const app = express();
@@ -19,6 +20,7 @@ export function createApiApp(db: DB) {
   app.use('/api/admin', createAdminDashboardRouter());
   app.use('/api/admin', createAdminSubscriptionsFinanceRouter());
   app.use('/api/admin', createAdminPlatformMonitoringRouter());
+  app.use('/api/store', createStoreRouter());
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint topilmadi' });

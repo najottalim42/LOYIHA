@@ -34,8 +34,19 @@ export interface AdminAuthContext {
   permissions: string[];
 }
 
+export interface StoreAuthContext {
+  mode: 'owner' | 'super_admin';
+  businessId: number;
+  businessName: string;
+  actorName: string;
+  actorEmail: string;
+  businessStatus: string;
+  subscriptionStatus: string;
+}
+
 export interface AuthedAdminRequest extends Request {
   adminAuth?: AdminAuthContext;
+  storeAuth?: StoreAuthContext;
   db: DB;
 }
 
@@ -180,6 +191,156 @@ export function requireAdminPermission(permission: AdminPermissionCode) {
     });
     return res.status(403).json({ error: `Sizda ushbu amal uchun ruxsat yo‘q (${permission})` });
   };
+}
+
+export function createStoreSession(
+  db: DB,
+  businessId: number,
+  actorName: string,
+  actorEmail: string,
+  ipAddress?: string,
+  userAgent?: string,
+  timeoutHours = 24
+): string {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashToken(rawToken);
+  const expiresAt = new Date(Date.now() + timeoutHours * 3600 * 1000).toISOString();
+  db.prepare(
+    `INSERT INTO store_sessions (token_hash, business_id, actor_name, actor_email, ip_address, user_agent, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(tokenHash, businessId, actorName, actorEmail, ipAddress ?? null, userAgent ?? null, expiresAt);
+  return rawToken;
+}
+
+export function resolveStoreAuth(db: DB, rawToken: string): (StoreAuthContext & { blockedReason?: string | null }) | null {
+  const tokenHash = hashToken(rawToken);
+  const row = db
+    .prepare(
+      `SELECT s.expires_at, s.business_id, s.actor_name, s.actor_email,
+              b.name AS business_name, b.status AS biz_status, b.blocked_reason,
+              COALESCE(bs.status, 'trial') AS sub_status
+       FROM store_sessions s
+       JOIN businesses b ON b.id = s.business_id
+       LEFT JOIN business_subscriptions bs ON bs.business_id = b.id
+       WHERE s.token_hash = ?`
+    )
+    .get(tokenHash) as
+    | {
+        expires_at: string;
+        business_id: number;
+        actor_name: string;
+        actor_email: string;
+        business_name: string;
+        biz_status: string;
+        blocked_reason: string | null;
+        sub_status: string;
+      }
+    | undefined;
+
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    db.prepare(`DELETE FROM store_sessions WHERE token_hash = ?`).run(tokenHash);
+    return null;
+  }
+
+  return {
+    mode: 'owner',
+    businessId: row.business_id,
+    businessName: row.business_name,
+    actorName: row.actor_name,
+    actorEmail: row.actor_email,
+    businessStatus: row.biz_status,
+    subscriptionStatus: row.sub_status,
+    blockedReason: row.blocked_reason,
+  };
+}
+
+export function requireStoreScope(req: Request, res: Response, next: NextFunction) {
+  const authedReq = req as AuthedAdminRequest;
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Avtorizatsiya talab qilinadi' });
+  }
+  const rawToken = header.slice('Bearer '.length).trim();
+  if (!rawToken) {
+    return res.status(401).json({ error: 'Token bo‘sh' });
+  }
+
+  // 1) Check Store Owner session first (strict tenant isolation: ignores any client businessId)
+  const storeSession = resolveStoreAuth(authedReq.db, rawToken);
+  if (storeSession) {
+    if (storeSession.businessStatus === 'suspended' || storeSession.businessStatus === 'rejected') {
+      return res.status(403).json({
+        error: storeSession.blockedReason || 'Biznes hisobi bloklangan. Administrator bilan bog‘laning.',
+        code: 'BUSINESS_SUSPENDED',
+      });
+    }
+    if (storeSession.businessStatus === 'pending_approval') {
+      return res.status(403).json({
+        error: 'Biznes arizangiz hali Super Admin tomonidan tasdiqlanmagan.',
+        code: 'BUSINESS_PENDING',
+      });
+    }
+    if (storeSession.subscriptionStatus === 'expired' || storeSession.subscriptionStatus === 'cancelled') {
+      return res.status(403).json({
+        error: 'Obuna muddati tugagan. Faoliyatni davom ettirish uchun to‘lovni amalga oshiring.',
+        code: 'SUBSCRIPTION_EXPIRED',
+      });
+    }
+    authedReq.storeAuth = {
+      mode: 'owner',
+      businessId: storeSession.businessId,
+      businessName: storeSession.businessName,
+      actorName: storeSession.actorName,
+      actorEmail: storeSession.actorEmail,
+      businessStatus: storeSession.businessStatus,
+      subscriptionStatus: storeSession.subscriptionStatus,
+    };
+    return next();
+  }
+
+  // 2) Fallback: Super Admin inspecting/managing a selected businessId
+  const admin = resolveAdminAuth(authedReq.db, rawToken);
+  if (!admin) {
+    return res.status(401).json({ error: 'Sessiya muddati tugagan yoki yaroqsiz' });
+  }
+  if (
+    admin.adminRole !== 'platform_owner' &&
+    !admin.permissions.includes('dashboard:view') &&
+    !admin.permissions.includes('businesses:manage')
+  ) {
+    return res.status(403).json({ error: 'Do‘kon bo‘limiga kirish uchun ruxsat yo‘q' });
+  }
+
+  const rawBizId = req.query.businessId || req.headers['x-business-id'];
+  const bizId = Number(rawBizId);
+  if (!Number.isInteger(bizId) || bizId <= 0) {
+    return res.status(400).json({ error: 'Do‘konni tanlang (businessId)' });
+  }
+
+  const biz = authedReq.db
+    .prepare(
+      `SELECT b.id, b.name, b.status, COALESCE(bs.status, 'trial') AS sub_status
+       FROM businesses b
+       LEFT JOIN business_subscriptions bs ON bs.business_id = b.id
+       WHERE b.id = ?`
+    )
+    .get(bizId) as { id: number; name: string; status: string; sub_status: string } | undefined;
+  if (!biz) {
+    return res.status(404).json({ error: 'Tanlangan biznes topilmadi' });
+  }
+
+  authedReq.adminAuth = admin;
+  authedReq.storeAuth = {
+    mode: 'super_admin',
+    businessId: biz.id,
+    businessName: biz.name,
+    actorName: `${admin.fullName} (Super Admin)`,
+    actorEmail: admin.email,
+    businessStatus: biz.status,
+    subscriptionStatus: biz.sub_status,
+  };
+  return next();
 }
 
 export function getClientIp(req: Request): string {

@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { withTransaction } from '../db.ts';
+import { ensureMainBranchForBusiness, withTransaction } from '../db.ts';
 import {
   type AuthedAdminRequest,
   getClientIp,
+  hashPassword,
   requireAdminAuth,
   requireAdminPermission,
   syncSubscriptionStatuses,
@@ -250,6 +251,7 @@ export function createAdminDashboardRouter() {
       branchesCount: z.number().int().min(1).max(1000).default(1),
       usersCount: z.number().int().min(1).max(10000).default(1),
       notes: z.string().trim().max(500).optional().default(''),
+      ownerPassword: z.string().min(6, 'Parol kamida 6 ta belgi bo‘lsin').max(128).optional().or(z.literal('')),
       recordInitialPayment: z.boolean().default(false),
       paymentProvider: z.enum(['click', 'payme', 'uzum', 'bank_transfer', 'manual_admin']).default('manual_admin'),
     });
@@ -317,13 +319,19 @@ export function createAdminDashboardRouter() {
 
     let createdBusinessId = 0;
 
+    const ownerCreds =
+      data.ownerPassword && data.ownerPassword.trim().length >= 6
+        ? hashPassword(data.ownerPassword.trim())
+        : null;
+
     withTransaction(db, () => {
       const bizRes = db
         .prepare(
           `INSERT INTO businesses (
              name, slug, owner_name, owner_email, owner_phone, business_type, city, address, inn,
-             status, approved_by, approved_at, users_count, branches_count, monthly_gmv_uzs, notes
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+             status, approved_by, approved_at, users_count, branches_count, monthly_gmv_uzs, notes,
+             owner_password_hash, owner_password_salt
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
         )
         .run(
           data.name,
@@ -340,9 +348,12 @@ export function createAdminDashboardRouter() {
           data.initialStatus === 'active' ? new Date().toISOString() : null,
           data.usersCount,
           data.branchesCount,
-          data.notes || null
+          data.notes || null,
+          ownerCreds?.hash ?? null,
+          ownerCreds?.salt ?? null
         );
       createdBusinessId = Number(bizRes.lastInsertRowid);
+      ensureMainBranchForBusiness(db, createdBusinessId, data.city, data.ownerPhone || '');
 
       const subRes = db
         .prepare(
@@ -413,6 +424,41 @@ export function createAdminDashboardRouter() {
       slug,
       status: data.initialStatus,
     });
+  });
+
+  router.post('/businesses/:id/owner-password', requireAdminPermission('businesses:manage'), (req, res) => {
+    const bizId = Number(req.params.id);
+    if (!Number.isInteger(bizId) || bizId <= 0) return res.status(400).json({ error: 'Noto‘g‘ri biznes ID' });
+    const schema = z.object({ password: z.string().min(6, 'Parol kamida 6 belgi bo‘lsin').max(128) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Parol noto‘g‘ri' });
+
+    const auth = (req as AuthedAdminRequest).adminAuth!;
+    const db = (req as AuthedAdminRequest).db;
+    const ip = getClientIp(req);
+    const biz = db.prepare(`SELECT id, name, owner_email FROM businesses WHERE id = ?`).get(bizId) as
+      | { id: number; name: string; owner_email: string }
+      | undefined;
+    if (!biz) return res.status(404).json({ error: 'Biznes topilmadi' });
+
+    const { hash, salt } = hashPassword(parsed.data.password);
+    withTransaction(db, () => {
+      db.prepare(
+        `UPDATE businesses SET owner_password_hash = ?, owner_password_salt = ?, updated_at = datetime('now') WHERE id = ?`
+      ).run(hash, salt, bizId);
+      writeAdminAuditLog(db, {
+        adminId: auth.adminId,
+        adminEmail: auth.email,
+        action: 'business.owner_password_updated',
+        entityType: 'business',
+        entityId: bizId,
+        businessId: bizId,
+        details: { businessName: biz.name, ownerEmail: biz.owner_email },
+        ipAddress: ip,
+      });
+    });
+
+    res.json({ ok: true });
   });
 
   router.get('/businesses/:id', requireAdminPermission('dashboard:view'), (req, res) => {

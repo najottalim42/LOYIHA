@@ -1,5 +1,5 @@
 import type { DB } from './db.ts';
-import { withTransaction } from './db.ts';
+import { ensureMainBranchForBusiness, withTransaction } from './db.ts';
 import { ADMIN_PERMISSIONS, hashPassword, ROLE_DEFAULT_PERMISSIONS } from './security.ts';
 
 export function seedSystemDefaults(db: DB): void {
@@ -562,5 +562,85 @@ export function seedDevelopmentData(db: DB): void {
       `INSERT INTO system_notifications (title, message, severity, entity_type, entity_id)
        VALUES ('2 ta obuna muddati 7 kun ichida tugaydi', 'Buxoro Ipak Savdo va Chorsu Aksessuarlar obunalarini uzaytirish eslatmasi.', 'warning', 'subscription', 'expiring')`
     ).run();
+
+    // Seed Store/Magazin branches, products, staff, customers & sales for dev preview
+    for (const slug of Object.keys(bizIds)) {
+      ensureMainBranchForBusiness(db, bizIds[slug]);
+    }
+    const tsId = bizIds['tashkent-style'];
+    if (tsId) {
+      const tsOwnerPass = hashPassword('StoreDemo2026!');
+      db.prepare(`UPDATE businesses SET owner_password_hash = ?, owner_password_salt = ? WHERE id = ?`).run(
+        tsOwnerPass.hash,
+        tsOwnerPass.salt,
+        tsId
+      );
+      const b1 = ensureMainBranchForBusiness(db, tsId, 'Chilonzor 9-kvartal', '+998 90 123 45 67');
+      const b2 = Number(
+        db
+          .prepare(
+            `INSERT INTO store_branches (business_id, name, code, address, phone, is_main, status)
+             VALUES (?, 'Yunusobod Filiali', 'YUN-02', 'Ahmad Donish ko‘chasi, 14', '+998 90 123 45 68', 0, 'active')`
+          )
+          .run(tsId).lastInsertRowid
+      );
+      db.prepare(
+        `INSERT INTO store_employees (business_id, branch_id, full_name, phone, role) VALUES (?, ?, 'Madina Yusupova', '+998 90 777 11 22', 'cashier')`
+      ).run(tsId, b1);
+      db.prepare(
+        `INSERT INTO store_employees (business_id, branch_id, full_name, phone, role) VALUES (?, ?, 'Boburmirzo Xolmatov', '+998 90 888 33 44', 'manager')`
+      ).run(tsId, b2);
+
+      const sampleProds = [
+        { name: 'Klassik erkaklar kostyumi (Navy)', sku: 'TS-001', barcode: '478000100101', cat: 'Kostyumlar', cost: 680000, price: 1150000, qty: 24, min: 5 },
+        { name: 'Paxta ko‘ylak Slim Fit', sku: 'TS-002', barcode: '478000100102', cat: 'Ko‘ylaklar', cost: 135000, price: 245000, qty: 48, min: 10 },
+        { name: 'Charm poyabzal Oxford', sku: 'TS-003', barcode: '478000100103', cat: 'Poyabzal', cost: 340000, price: 590000, qty: 4, min: 6 },
+        { name: 'Kuzgi palto Cashmere', sku: 'TS-004', barcode: '478000100104', cat: 'Ustki kiyim', cost: 720000, price: 1290000, qty: 14, min: 4 },
+        { name: 'Jinsi shim Indigo', sku: 'TS-005', barcode: '478000100105', cat: 'Shimlar', cost: 165000, price: 295000, qty: 3, min: 8 },
+      ];
+      const prodIds: number[] = [];
+      for (const p of sampleProds) {
+        const pid = Number(
+          db
+            .prepare(
+              `INSERT INTO store_products (business_id, name, sku, barcode, category, unit, cost_price_uzs, sale_price_uzs, stock_qty, min_stock_qty)
+               VALUES (?, ?, ?, ?, ?, 'dona', ?, ?, ?, ?)`
+            )
+            .run(tsId, p.name, p.sku, p.barcode, p.cat, p.cost, p.price, p.qty, p.min).lastInsertRowid
+        );
+        prodIds.push(pid);
+        db.prepare(
+          `INSERT INTO store_stock_movements (business_id, product_id, branch_id, movement_type, quantity, note, actor_name)
+           VALUES (?, ?, ?, 'in', ?, 'Dastlabki kirim', 'Azizbek Rahimov')`
+        ).run(tsId, pid, b1, p.qty);
+      }
+
+      const cust1 = Number(
+        db
+          .prepare(
+            `INSERT INTO store_customers (business_id, full_name, phone, notes, debt_uzs, total_spent_uzs, visits_count)
+             VALUES (?, 'Temur Aliyev', '+998 93 456 78 90', 'Doimiy VIP mijoz', 250000, 3450000, 4)`
+          )
+          .run(tsId).lastInsertRowid
+      );
+      db.prepare(
+        `INSERT INTO store_customers (business_id, full_name, phone, notes, debt_uzs, total_spent_uzs, visits_count)
+         VALUES (?, 'Nilufar Karimova', '+998 94 321 65 40', '', 0, 1480000, 2)`
+      ).run(tsId);
+
+      const sale1 = Number(
+        db
+          .prepare(
+            `INSERT INTO store_sales (business_id, branch_id, customer_id, receipt_no, subtotal_uzs, discount_uzs, total_uzs, paid_uzs, debt_uzs, payment_method, cashier_name)
+             VALUES (?, ?, ?, 'CHK-1-1001', 1395000, 0, 1395000, 1145000, 250000, 'mixed', 'Madina Yusupova')`
+          )
+          .run(tsId, b1, cust1).lastInsertRowid
+      );
+      db.prepare(
+        `INSERT INTO store_sale_items (sale_id, business_id, product_id, product_name, quantity, unit_price_uzs, cost_price_uzs, line_total_uzs)
+         VALUES (?, ?, ?, 'Klassik erkaklar kostyumi (Navy)', 1, 1150000, 680000, 1150000),
+                (?, ?, ?, 'Paxta ko‘ylak Slim Fit', 1, 245000, 135000, 245000)`
+      ).run(sale1, tsId, prodIds[0], sale1, tsId, prodIds[1]);
+    }
   });
 }

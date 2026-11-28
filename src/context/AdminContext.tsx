@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { apiFetch, setAuthToken, setUnauthorizedHandler } from '../lib/api.ts';
+import { apiFetch, setActiveBusinessId, setAuthToken, setUnauthorizedHandler } from '../lib/api.ts';
 
 export interface AdminUserSession {
   adminId: number;
@@ -8,6 +8,24 @@ export interface AdminUserSession {
   phone: string | null;
   adminRole: 'platform_owner' | 'billing_admin' | 'operations_admin' | 'support_admin';
   permissions: string[];
+}
+
+export interface StoreOwnerSession {
+  mode: 'owner' | 'super_admin';
+  businessId: number;
+  businessName: string;
+  ownerName: string;
+  ownerEmail: string;
+  businessType: string;
+  city: string;
+  status: string;
+  planName: string;
+  planCode: string;
+  subscriptionStatus: string;
+  currentPeriodEnd: string | null;
+  maxBranches: number;
+  maxEmployees: number;
+  maxProducts: number;
 }
 
 export interface PlatformSettingsInfo {
@@ -32,8 +50,12 @@ export interface PlatformSettingsInfo {
 
 interface AdminContextValue {
   admin: AdminUserSession | null;
+  storeOwner: StoreOwnerSession | null;
+  selectedStoreId: number | null;
+  setSelectedStoreId: (id: number | null) => void;
   platform: PlatformSettingsInfo | null;
   setSessionPayload: (token: string | null, admin: AdminUserSession | null, platform: PlatformSettingsInfo | null) => void;
+  setStoreSessionPayload: (token: string | null, store: StoreOwnerSession | null) => void;
   updateAdminLocal: (admin: AdminUserSession) => void;
   updatePlatformLocal: (platform: PlatformSettingsInfo) => void;
   refreshMe: () => Promise<void>;
@@ -47,6 +69,8 @@ const AdminContext = createContext<AdminContextValue | null>(null);
 
 export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [admin, setAdmin] = useState<AdminUserSession | null>(null);
+  const [storeOwner, setStoreOwner] = useState<StoreOwnerSession | null>(null);
+  const [selectedStoreId, setSelectedStoreIdState] = useState<number | null>(null);
   const [platform, setPlatform] = useState<PlatformSettingsInfo | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window !== 'undefined' && window.localStorage.getItem('bizneshub_theme') === 'dark') {
@@ -65,12 +89,20 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthToken(null);
+      setActiveBusinessId(null);
       setAdmin(null);
+      setStoreOwner(null);
+      setSelectedStoreIdState(null);
     });
     return () => setUnauthorizedHandler(null);
   }, []);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+
+  const setSelectedStoreId = (id: number | null) => {
+    setActiveBusinessId(id);
+    setSelectedStoreIdState(id);
+  };
 
   const setSessionPayload = (
     token: string | null,
@@ -78,15 +110,28 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     nextPlatform: PlatformSettingsInfo | null
   ) => {
     setAuthToken(token);
+    setStoreOwner(null);
     setAdmin(nextAdmin);
     if (nextPlatform) setPlatform(nextPlatform);
   };
 
+  const setStoreSessionPayload = (token: string | null, nextStore: StoreOwnerSession | null) => {
+    setAuthToken(token);
+    setAdmin(null);
+    setStoreOwner(nextStore);
+    setSelectedStoreId(nextStore?.businessId ?? null);
+  };
+
   const refreshMe = async () => {
     try {
-      const res = await apiFetch<{ admin: AdminUserSession; platform: PlatformSettingsInfo }>('/api/admin/auth/me');
-      setAdmin(res.admin);
-      if (res.platform) setPlatform(res.platform);
+      if (storeOwner) {
+        const res = await apiFetch<{ store: StoreOwnerSession }>('/api/store/auth/me');
+        setStoreOwner(res.store);
+      } else {
+        const res = await apiFetch<{ admin: AdminUserSession; platform: PlatformSettingsInfo }>('/api/admin/auth/me');
+        setAdmin(res.admin);
+        if (res.platform) setPlatform(res.platform);
+      }
     } catch {
       // handled by unauthorized handler if expired
     }
@@ -94,12 +139,19 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logout = async () => {
     try {
-      await apiFetch('/api/admin/auth/logout', { method: 'POST' });
+      if (storeOwner) {
+        await apiFetch('/api/store/auth/logout', { method: 'POST' });
+      } else {
+        await apiFetch('/api/admin/auth/logout', { method: 'POST' });
+      }
     } catch {
       // ignore
     }
     setAuthToken(null);
+    setActiveBusinessId(null);
     setAdmin(null);
+    setStoreOwner(null);
+    setSelectedStoreIdState(null);
   };
 
   const hasPermission = (perm: string) => {
@@ -112,8 +164,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <AdminContext.Provider
       value={{
         admin,
+        storeOwner,
+        selectedStoreId,
+        setSelectedStoreId,
         platform,
         setSessionPayload,
+        setStoreSessionPayload,
         updateAdminLocal: setAdmin,
         updatePlatformLocal: setPlatform,
         refreshMe,

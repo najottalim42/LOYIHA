@@ -336,4 +336,175 @@ describe('BiznesHub Super Admin Control Center', () => {
     expect(mon.body.database.status).toBe('connected');
     expect(mon.body.systemStats.totalBusinesses).toBeGreaterThan(0);
   });
+
+  it('supports Store/Magazin POS, products, inventory, customer debt, plan limits, and strict tenant isolation', async () => {
+    // 1) Create a second store (STARTER plan -> max 1 branch, 5 employees) with ownerPassword
+    const storeARes = await jsonReq(
+      baseUrl,
+      '/api/admin/businesses',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Buxoro Texno Market',
+          ownerName: 'Jamshid Karimov',
+          ownerEmail: 'jamshid@buxorotexno.uz',
+          ownerPhone: '+998912223344',
+          businessType: 'Elektronika',
+          city: 'Buxoro',
+          planCode: 'STARTER',
+          billingCycle: 'monthly',
+          initialStatus: 'active',
+          ownerPassword: 'StoreUser2026!',
+        }),
+      },
+      ownerToken
+    );
+    expect(storeARes.status).toBe(201);
+    const storeAId = storeARes.body.id;
+
+    // Also set password on an existing active store (Store B) via Super Admin endpoint
+    const bizList = await jsonReq(baseUrl, '/api/admin/businesses?status=active', {}, ownerToken);
+    const storeB = bizList.body.businesses.find((b: any) => b.id !== storeAId);
+    expect(storeB).toBeTruthy();
+
+    const setPwdRes = await jsonReq(
+      baseUrl,
+      `/api/admin/businesses/${storeB.id}/owner-password`,
+      { method: 'POST', body: JSON.stringify({ password: 'StoreBPass2026!' }) },
+      ownerToken
+    );
+    expect(setPwdRes.status).toBe(200);
+
+    // 2) Store Owner logs into /api/store/auth/login
+    const storeALogin = await jsonReq(baseUrl, '/api/store/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'jamshid@buxorotexno.uz', password: 'StoreUser2026!' }),
+    });
+    expect(storeALogin.status).toBe(200);
+    expect(storeALogin.body.store.businessId).toBe(storeAId);
+    const storeAToken = storeALogin.body.token;
+
+    // 3) Strict tenant isolation & RBAC: Store Owner CANNOT hit /api/admin/* or impersonate Store B via X-Business-Id
+    const adminBlocked = await jsonReq(baseUrl, '/api/admin/dashboard', {}, storeAToken);
+    expect(adminBlocked.status).toBe(401);
+
+    const overviewWithSpoofedHeader = await jsonReq(
+      baseUrl,
+      `/api/store/overview?businessId=${storeB.id}`,
+      { headers: { 'X-Business-Id': String(storeB.id) } },
+      storeAToken
+    );
+    expect(overviewWithSpoofedHeader.status).toBe(200);
+    expect(overviewWithSpoofedHeader.body.business.id).toBe(storeAId);
+
+    // 4) Create product, adjust inventory, create customer, complete POS checkout with partial debt, repay debt
+    const prodRes = await jsonReq(
+      baseUrl,
+      '/api/store/products',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Smart TV 43"',
+          sku: 'TV-43',
+          category: 'Televizor',
+          unit: 'dona',
+          costPriceUzs: 2100000,
+          salePriceUzs: 2700000,
+          stockQty: 10,
+          minStockQty: 2,
+        }),
+      },
+      storeAToken
+    );
+    expect(prodRes.status).toBe(201);
+    const prodId = prodRes.body.id;
+
+    const adjRes = await jsonReq(
+      baseUrl,
+      '/api/store/inventory/adjust',
+      {
+        method: 'POST',
+        body: JSON.stringify({ productId: prodId, movementType: 'in', quantity: 5, note: 'Qo‘shimcha kirim' }),
+      },
+      storeAToken
+    );
+    expect(adjRes.status).toBe(200);
+    expect(adjRes.body.stockQty).toBe(15);
+
+    const custRes = await jsonReq(
+      baseUrl,
+      '/api/store/customers',
+      {
+        method: 'POST',
+        body: JSON.stringify({ fullName: 'Azizbek Qodirov', phone: '+998901112233' }),
+      },
+      storeAToken
+    );
+    expect(custRes.status).toBe(201);
+    const custId = custRes.body.id;
+
+    const saleRes = await jsonReq(
+      baseUrl,
+      '/api/store/sales',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: custId,
+          discountUzs: 200000,
+          paidUzs: 1500000,
+          paymentMethod: 'mixed',
+          items: [{ productId: prodId, quantity: 1 }],
+        }),
+      },
+      storeAToken
+    );
+    expect(saleRes.status).toBe(201);
+    expect(saleRes.body.totalUzs).toBe(2500000);
+    expect(saleRes.body.debtUzs).toBe(1000000);
+
+    const repayRes = await jsonReq(
+      baseUrl,
+      `/api/store/customers/${custId}/pay-debt`,
+      { method: 'POST', body: JSON.stringify({ amountUzs: 400000 }) },
+      storeAToken
+    );
+    expect(repayRes.status).toBe(200);
+    expect(repayRes.body.debtUzs).toBe(600000);
+
+    // 5) Plan limit check: STARTER allows 1 branch (Asosiy filial already created), creating 2nd branch must fail with 403
+    const extraBranch = await jsonReq(
+      baseUrl,
+      '/api/store/branches',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: '2-filial', code: 'BR-02', address: 'Markaz' }),
+      },
+      storeAToken
+    );
+    expect(extraBranch.status).toBe(403);
+
+    // 6) Super Admin inspecting Store A via X-Business-Id works cleanly
+    const adminInspectStore = await jsonReq(
+      baseUrl,
+      '/api/store/overview',
+      { headers: { 'X-Business-Id': String(storeAId) } },
+      ownerToken
+    );
+    expect(adminInspectStore.status).toBe(200);
+    expect(adminInspectStore.body.kpis.todayRevenueUzs).toBe(2500000);
+    expect(adminInspectStore.body.kpis.totalDebtUzs).toBe(600000);
+
+    // 7) Suspending Store A immediately blocks Store Owner token
+    const suspendStore = await jsonReq(
+      baseUrl,
+      `/api/admin/businesses/${storeAId}/suspend`,
+      { method: 'POST', body: JSON.stringify({ reason: 'Qoidabuzarlik' }) },
+      ownerToken
+    );
+    expect(suspendStore.status).toBe(200);
+
+    const blockedOwnerCall = await jsonReq(baseUrl, '/api/store/overview', {}, storeAToken);
+    expect(blockedOwnerCall.status).toBe(403);
+    expect(blockedOwnerCall.body.code).toBe('BUSINESS_SUSPENDED');
+  });
 });

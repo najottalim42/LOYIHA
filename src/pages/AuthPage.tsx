@@ -1,16 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, KeyRound, Lock, Mail, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { ArrowLeft, KeyRound, Lock, Mail, Moon, ShieldCheck, Store, Sun } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
-import { ROLE_LABELS_UZ } from '../lib/format.ts';
-import { type AdminUserSession, type PlatformSettingsInfo, useAdmin } from '../context/AdminContext.tsx';
+import { formatUZS, ROLE_LABELS_UZ } from '../lib/format.ts';
+import {
+  type AdminUserSession,
+  type PlatformSettingsInfo,
+  type StoreOwnerSession,
+  useAdmin,
+} from '../context/AdminContext.tsx';
 
+type PortalMode = 'admin' | 'store';
 type AuthView = 'login' | 'forgot' | 'reset' | 'setup';
+type StoreView = 'login' | 'register';
 
 export const AuthPage: React.FC = () => {
-  const { setSessionPayload, theme, toggleTheme } = useAdmin();
+  const { setSessionPayload, setStoreSessionPayload, theme, toggleTheme } = useAdmin();
+  const [portal, setPortal] = useState<PortalMode>('admin');
   const [view, setView] = useState<AuthView>('login');
+  const [storeView, setStoreView] = useState<StoreView>('login');
   const [platformName, setPlatformName] = useState('BiznesHub');
   const [platformLogoUrl, setPlatformLogoUrl] = useState('');
+  const [registrationEnabled, setRegistrationEnabled] = useState(true);
+  const [publicPlans, setPublicPlans] = useState<Array<{ code: string; name: string; monthly_price_uzs: number }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -19,6 +30,19 @@ export const AuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('+998 ');
+
+  const [storeEmail, setStoreEmail] = useState('');
+  const [storePassword, setStorePassword] = useState('');
+  const [regForm, setRegForm] = useState({
+    name: '',
+    ownerName: '',
+    ownerEmail: '',
+    ownerPhone: '+998 ',
+    businessType: 'Chakana savdo',
+    city: 'Toshkent',
+    planCode: 'STARTER',
+    password: '',
+  });
 
   const [resetEmail, setResetEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
@@ -46,6 +70,19 @@ export const AuthPage: React.FC = () => {
     )
       .then((res) => {
         if (res.enabled) setDemoAccounts(res.accounts);
+      })
+      .catch(() => {});
+
+    apiFetch<{
+      registrationEnabled: boolean;
+      plans: Array<{ code: string; name: string; monthly_price_uzs: number }>;
+    }>('/api/store/auth/public-options')
+      .then((res) => {
+        setRegistrationEnabled(Boolean(res.registrationEnabled));
+        if (res.plans?.length) {
+          setPublicPlans(res.plans);
+          setRegForm((prev) => ({ ...prev, planCode: res.plans[0].code }));
+        }
       })
       .catch(() => {});
   }, []);
@@ -147,6 +184,44 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handleStoreLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ token: string; store: StoreOwnerSession }>('/api/store/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: storeEmail, password: storePassword }),
+      });
+      setStoreSessionPayload(res.token, res.store);
+    } catch (err: any) {
+      setError(err.message || 'Do‘kon kabinetiga kirishda xatolik');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStoreRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/api/store/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(regForm),
+      });
+      setNotice(res.message);
+      setStoreEmail(regForm.ownerEmail);
+      setStoreView('login');
+    } catch (err: any) {
+      setError(err.message || 'Ro‘yxatdan o‘tishda xatolik');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 dark:bg-[#090D16] dark:text-slate-100">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
@@ -239,6 +314,41 @@ export const AuthPage: React.FC = () => {
 
         <div className="lg:col-span-6">
           <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-[#0F172A]">
+            <div className="mb-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setPortal('admin');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors ${
+                  portal === 'admin'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-[#0F172A] dark:text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Super Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPortal('store');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors ${
+                  portal === 'store'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-[#0F172A] dark:text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Store className="h-3.5 w-3.5" />
+                Do‘kon (Biznes)
+              </button>
+            </div>
+
             {error && (
               <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
                 {error}
@@ -250,7 +360,170 @@ export const AuthPage: React.FC = () => {
               </div>
             )}
 
-            {view === 'setup' && (
+            {portal === 'store' && storeView === 'login' && (
+              <form onSubmit={handleStoreLogin} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    Do‘kon kabinetiga kirish
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    POS kassa, mahsulotlar, ombor va mijozlarni boshqarish uchun biznes egasi sifatida kiring
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Biznes egasi emaili
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={storeEmail}
+                    onChange={(e) => setStoreEmail(e.target.value)}
+                    placeholder="owner@tashkentstyle.uz"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">Parol</label>
+                  <input
+                    type="password"
+                    required
+                    value={storePassword}
+                    onChange={(e) => setStorePassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {loading ? 'Tekshirilmoqda...' : 'Do‘konni ochish'}
+                </button>
+                {registrationEnabled && (
+                  <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+                    Yangi do‘kon ochmoqchimisiz?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setStoreView('register');
+                      }}
+                      className="font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                    >
+                      Ro‘yxatdan o‘tish
+                    </button>
+                  </p>
+                )}
+              </form>
+            )}
+
+            {portal === 'store' && storeView === 'register' && (
+              <form onSubmit={handleStoreRegister} className="space-y-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setStoreView('login');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Do‘kon kirishiga qaytish
+                </button>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    Yangi biznes ro‘yxatdan o‘tkazish
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Ariza Super Admin tasdig‘idan so‘ng faollashadi
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Do‘kon nomi *</label>
+                    <input
+                      required
+                      value={regForm.name}
+                      onChange={(e) => setRegForm({ ...regForm, name: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Egasi F.I.Sh. *</label>
+                    <input
+                      required
+                      value={regForm.ownerName}
+                      onChange={(e) => setRegForm({ ...regForm, ownerName: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Email *</label>
+                    <input
+                      required
+                      type="email"
+                      value={regForm.ownerEmail}
+                      onChange={(e) => setRegForm({ ...regForm, ownerEmail: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Telefon *</label>
+                    <input
+                      required
+                      value={regForm.ownerPhone}
+                      onChange={(e) => setRegForm({ ...regForm, ownerPhone: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Soha</label>
+                    <input
+                      required
+                      value={regForm.businessType}
+                      onChange={(e) => setRegForm({ ...regForm, businessType: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Tarif</label>
+                    <select
+                      value={regForm.planCode}
+                      onChange={(e) => setRegForm({ ...regForm, planCode: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {publicPlans.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {p.name} ({formatUZS(p.monthly_price_uzs)}/oy)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Kirish paroli (kamida 6 belgi) *</label>
+                  <input
+                    required
+                    type="password"
+                    minLength={6}
+                    value={regForm.password}
+                    onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {loading ? 'Yuborilmoqda...' : 'Ariza yuborish'}
+                </button>
+              </form>
+            )}
+
+            {portal === 'admin' && view === 'setup' && (
               <form onSubmit={handleSetup} className="space-y-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
@@ -314,7 +587,7 @@ export const AuthPage: React.FC = () => {
               </form>
             )}
 
-            {view === 'login' && (
+            {portal === 'admin' && view === 'login' && (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
@@ -381,7 +654,7 @@ export const AuthPage: React.FC = () => {
               </form>
             )}
 
-            {view === 'forgot' && (
+            {portal === 'admin' && view === 'forgot' && (
               <form onSubmit={handleForgot} className="space-y-4">
                 <button
                   type="button"
@@ -423,7 +696,7 @@ export const AuthPage: React.FC = () => {
               </form>
             )}
 
-            {view === 'reset' && (
+            {portal === 'admin' && view === 'reset' && (
               <form onSubmit={handleReset} className="space-y-4">
                 <button
                   type="button"

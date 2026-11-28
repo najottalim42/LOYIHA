@@ -164,6 +164,8 @@ export function initSchema(db: DB): void {
       branches_count INTEGER NOT NULL DEFAULT 1 CHECK (branches_count >= 0),
       monthly_gmv_uzs INTEGER NOT NULL DEFAULT 0 CHECK (monthly_gmv_uzs >= 0),
       notes TEXT,
+      owner_password_hash TEXT,
+      owner_password_salt TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -202,6 +204,111 @@ export function initSchema(db: DB): void {
       paid_at TEXT,
       notes TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      actor_name TEXT NOT NULL,
+      actor_email TEXT NOT NULL,
+      ip_address TEXT,
+      user_agent TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_branches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      code TEXT NOT NULL,
+      address TEXT DEFAULT '',
+      phone TEXT DEFAULT '',
+      is_main INTEGER NOT NULL DEFAULT 0 CHECK (is_main IN (0, 1)),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_employees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      branch_id INTEGER REFERENCES store_branches(id) ON DELETE SET NULL,
+      full_name TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'cashier' CHECK (role IN ('manager', 'cashier', 'warehouse')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sku TEXT DEFAULT '',
+      barcode TEXT DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Umumiy',
+      unit TEXT NOT NULL DEFAULT 'dona',
+      cost_price_uzs INTEGER NOT NULL DEFAULT 0 CHECK (cost_price_uzs >= 0),
+      sale_price_uzs INTEGER NOT NULL DEFAULT 0 CHECK (sale_price_uzs >= 0),
+      stock_qty REAL NOT NULL DEFAULT 0,
+      min_stock_qty REAL NOT NULL DEFAULT 5,
+      is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_stock_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL REFERENCES store_products(id) ON DELETE CASCADE,
+      branch_id INTEGER REFERENCES store_branches(id) ON DELETE SET NULL,
+      movement_type TEXT NOT NULL CHECK (movement_type IN ('in', 'out', 'sale', 'adjustment')),
+      quantity REAL NOT NULL,
+      note TEXT DEFAULT '',
+      actor_name TEXT DEFAULT 'Admin',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      full_name TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      debt_uzs INTEGER NOT NULL DEFAULT 0 CHECK (debt_uzs >= 0),
+      total_spent_uzs INTEGER NOT NULL DEFAULT 0 CHECK (total_spent_uzs >= 0),
+      visits_count INTEGER NOT NULL DEFAULT 0 CHECK (visits_count >= 0),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_sales (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      branch_id INTEGER REFERENCES store_branches(id) ON DELETE SET NULL,
+      customer_id INTEGER REFERENCES store_customers(id) ON DELETE SET NULL,
+      receipt_no TEXT NOT NULL,
+      subtotal_uzs INTEGER NOT NULL DEFAULT 0,
+      discount_uzs INTEGER NOT NULL DEFAULT 0,
+      total_uzs INTEGER NOT NULL DEFAULT 0,
+      paid_uzs INTEGER NOT NULL DEFAULT 0,
+      debt_uzs INTEGER NOT NULL DEFAULT 0,
+      payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'card', 'click_payme', 'debt', 'mixed')),
+      cashier_name TEXT NOT NULL DEFAULT 'Kassir',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS store_sale_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id INTEGER NOT NULL REFERENCES store_sales(id) ON DELETE CASCADE,
+      business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      product_id INTEGER REFERENCES store_products(id) ON DELETE SET NULL,
+      product_name TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit_price_uzs INTEGER NOT NULL,
+      cost_price_uzs INTEGER NOT NULL DEFAULT 0,
+      line_total_uzs INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS system_logs (
@@ -246,8 +353,43 @@ export function initSchema(db: DB): void {
     CREATE INDEX IF NOT EXISTS idx_biz_subs_status_end ON business_subscriptions(status, current_period_end);
     CREATE INDEX IF NOT EXISTS idx_payments_status_created ON subscription_payments(status, created_at);
     CREATE INDEX IF NOT EXISTS idx_payments_business ON subscription_payments(business_id);
+    CREATE INDEX IF NOT EXISTS idx_store_branches_biz ON store_branches(business_id);
+    CREATE INDEX IF NOT EXISTS idx_store_employees_biz ON store_employees(business_id);
+    CREATE INDEX IF NOT EXISTS idx_store_products_biz ON store_products(business_id);
+    CREATE INDEX IF NOT EXISTS idx_store_movements_biz ON store_stock_movements(business_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_store_customers_biz ON store_customers(business_id);
+    CREATE INDEX IF NOT EXISTS idx_store_sales_biz ON store_sales(business_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_system_logs_cat_created ON system_logs(category, created_at);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON admin_audit_logs(created_at);
     CREATE INDEX IF NOT EXISTS idx_login_history_created ON admin_login_history(created_at);
   `);
+
+  const bizCols = db.prepare(`PRAGMA table_info(businesses)`).all() as Array<{ name: string }>;
+  const colNames = new Set(bizCols.map((c) => c.name));
+  if (!colNames.has('owner_password_hash')) {
+    db.exec(`ALTER TABLE businesses ADD COLUMN owner_password_hash TEXT`);
+  }
+  if (!colNames.has('owner_password_salt')) {
+    db.exec(`ALTER TABLE businesses ADD COLUMN owner_password_salt TEXT`);
+  }
+}
+
+export function ensureMainBranchForBusiness(
+  db: DB,
+  businessId: number,
+  city = 'Toshkent',
+  phone = ''
+): number {
+  const existing = db
+    .prepare(`SELECT id FROM store_branches WHERE business_id = ? ORDER BY is_main DESC, id ASC LIMIT 1`)
+    .get(businessId) as { id: number } | undefined;
+  if (existing) return existing.id;
+
+  const res = db
+    .prepare(
+      `INSERT INTO store_branches (business_id, name, code, address, phone, is_main, status)
+       VALUES (?, 'Asosiy filial', 'MAIN-01', ?, ?, 1, 'active')`
+    )
+    .run(businessId, city, phone || '');
+  return Number(res.lastInsertRowid);
 }

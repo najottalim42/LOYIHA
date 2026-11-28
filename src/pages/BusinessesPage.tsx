@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Ban, Check, Eye, Play, Plus, Search, Trash2, XCircle } from 'lucide-react';
+import { Ban, Check, Eye, KeyRound, Play, Plus, Search, Store, Trash2, XCircle } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import {
   ACTION_LABELS_UZ,
@@ -14,7 +14,11 @@ import { Modal, StatusIndicator, Surface, TableSkeleton } from '../components/UI
 
 type StatusFilter = 'all' | 'pending_approval' | 'active' | 'suspended' | 'rejected';
 
-export const BusinessesPage: React.FC = () => {
+interface BusinessesPageProps {
+  onOpenStore?: (businessId: number) => void;
+}
+
+export const BusinessesPage: React.FC<BusinessesPageProps> = ({ onOpenStore }) => {
   const { hasPermission } = useAdmin();
   const canManage = hasPermission('businesses:manage');
   const canDelete = hasPermission('businesses:delete');
@@ -57,8 +61,11 @@ export const BusinessesPage: React.FC = () => {
     usersCount: 3,
     recordInitialPayment: false,
     paymentProvider: 'manual_admin' as 'click' | 'payme' | 'uzum' | 'bank_transfer' | 'manual_admin',
+    ownerPassword: '',
     notes: '',
   });
+  const [ownerPwTarget, setOwnerPwTarget] = useState<any | null>(null);
+  const [ownerPwValue, setOwnerPwValue] = useState('');
 
   const loadBusinesses = useCallback(async () => {
     setLoading(true);
@@ -228,6 +235,7 @@ export const BusinessesPage: React.FC = () => {
         usersCount: 3,
         recordInitialPayment: false,
         paymentProvider: 'manual_admin',
+        ownerPassword: '',
         notes: '',
       });
       setNotice(`"${createdName}" biznesi muvaffaqiyatli qo‘shildi.`);
@@ -236,6 +244,27 @@ export const BusinessesPage: React.FC = () => {
       setCreateError(err.message);
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleSetOwnerPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerPwTarget) return;
+    setBusyId(ownerPwTarget.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/admin/businesses/${ownerPwTarget.id}/owner-password`, {
+        method: 'POST',
+        body: JSON.stringify({ password: ownerPwValue }),
+      });
+      setNotice(`"${ownerPwTarget.name}" do‘kon egasi (${ownerPwTarget.owner_email}) uchun kirish paroli o‘rnatildi.`);
+      setOwnerPwTarget(null);
+      setOwnerPwValue('');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -412,6 +441,17 @@ export const BusinessesPage: React.FC = () => {
                     </td>
                     <td className="py-3 text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
+                        {onOpenStore && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStore(b.id)}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-950/30 dark:text-indigo-300 whitespace-nowrap"
+                            title="Do‘konni ochish (Kassa, Mahsulotlar, Ombor)"
+                          >
+                            <Store className="h-3.5 w-3.5" />
+                            Do‘kon
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openDetails(b.id)}
@@ -421,6 +461,19 @@ export const BusinessesPage: React.FC = () => {
                           <Eye className="h-3.5 w-3.5" />
                           Ko‘rish
                         </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOwnerPwTarget(b);
+                              setOwnerPwValue('');
+                            }}
+                            className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            title="Do‘kon egasi parolini o‘rnatish"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                          </button>
+                        )}
 
                         {canManage && b.status === 'pending_approval' && (
                           <>
@@ -909,6 +962,19 @@ export const BusinessesPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Do‘kon egasi kirish paroli (ixtiyoriy, kamida 6 belgi)
+            </label>
+            <input
+              type="password"
+              value={createForm.ownerPassword}
+              onChange={(e) => setCreateForm({ ...createForm, ownerPassword: e.target.value })}
+              placeholder="Egasi Do‘kon kabinetiga kirishi uchun parol"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
               Izoh (ixtiyoriy)
             </label>
             <textarea
@@ -969,6 +1035,46 @@ export const BusinessesPage: React.FC = () => {
             </button>
           </div>
         </div>
+      </Modal>
+      {/* Set Store Owner Password Modal */}
+      <Modal
+        open={Boolean(ownerPwTarget)}
+        onClose={() => setOwnerPwTarget(null)}
+        title="Do‘kon egasi parolini o‘rnatish"
+        subtitle={ownerPwTarget ? `${ownerPwTarget.name} · ${ownerPwTarget.owner_email}` : undefined}
+      >
+        <form onSubmit={handleSetOwnerPassword} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Yangi kirish paroli (kamida 6 belgi)
+            </label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={ownerPwValue}
+              onChange={(e) => setOwnerPwValue(e.target.value)}
+              placeholder="••••••••"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setOwnerPwTarget(null)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-300"
+            >
+              Bekor qilish
+            </button>
+            <button
+              type="submit"
+              disabled={busyId !== null}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              Parolni saqlash
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

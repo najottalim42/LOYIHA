@@ -1,4 +1,5 @@
 let memoryToken: string | null = null;
+let activeBusinessId: number | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
 export function setAuthToken(token: string | null) {
@@ -7,6 +8,14 @@ export function setAuthToken(token: string | null) {
 
 export function getAuthToken(): string | null {
   return memoryToken;
+}
+
+export function setActiveBusinessId(id: number | null) {
+  activeBusinessId = id;
+}
+
+export function getActiveBusinessId(): number | null {
+  return activeBusinessId;
 }
 
 export function setUnauthorizedHandler(handler: (() => void) | null) {
@@ -31,6 +40,9 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   if (memoryToken) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
+  if (activeBusinessId && path.startsWith('/api/store') && !headers.has('X-Business-Id')) {
+    headers.set('X-Business-Id', String(activeBusinessId));
+  }
 
   const res = await fetch(path, {
     ...options,
@@ -46,7 +58,13 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/api/admin/auth/login') && !path.startsWith('/api/admin/auth/setup')) {
+    if (
+      res.status === 401 &&
+      !path.startsWith('/api/admin/auth/login') &&
+      !path.startsWith('/api/admin/auth/setup') &&
+      !path.startsWith('/api/store/auth/login') &&
+      !path.startsWith('/api/store/auth/register')
+    ) {
       unauthorizedHandler?.();
     }
     throw new ApiError(json?.error || `HTTP ${res.status}`, res.status, json);
