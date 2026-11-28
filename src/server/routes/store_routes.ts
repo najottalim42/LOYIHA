@@ -189,6 +189,7 @@ export function createStoreRouter() {
     const trialEnd = new Date(Date.now() + trialDays * 86400000).toISOString();
     const { hash, salt } = hashPassword(data.password);
     const ip = getClientIp(req);
+    const ua = req.headers['user-agent'] || '';
 
     let newBizId = 0;
     withTransaction(db, () => {
@@ -197,7 +198,7 @@ export function createStoreRouter() {
           `INSERT INTO businesses (
              name, slug, owner_name, owner_email, owner_phone, business_type, city, status,
              users_count, branches_count, owner_password_hash, owner_password_salt
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, 1, ?, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, 1, ?, ?)`
         )
         .run(data.name, slug, data.ownerName, data.ownerEmail, data.ownerPhone, data.businessType, data.city, hash, salt);
       newBizId = Number(resBiz.lastInsertRowid);
@@ -210,22 +211,37 @@ export function createStoreRouter() {
 
       db.prepare(
         `INSERT INTO system_notifications (title, message, severity, entity_type, entity_id)
-         VALUES ('Yangi biznes ro‘yxatdan o‘tdi', ?, 'info', 'business', ?)`
-      ).run(`${data.name} (${data.ownerName}) tasdiqlashni kutmoqda.`, String(newBizId));
+         VALUES ('Yangi biznes qo‘shildi', ?, 'info', 'business', ?)`
+      ).run(`${data.name} (${data.ownerName}) platformada ro‘yxatdan o‘tdi.`, String(newBizId));
 
       writeSystemLog(db, {
         category: 'system',
         severity: 'info',
-        title: 'Yangi biznes arizasi keldi',
-        message: `${data.name} (${data.ownerEmail}) ro‘yxatdan o‘tdi.`,
+        title: 'Yangi biznes yaratildi',
+        message: `${data.name} (${data.ownerEmail}) o‘z do‘konini ochdi.`,
         businessId: newBizId,
         ipAddress: ip,
       });
     });
 
+    const token = createStoreSession(db, newBizId, data.ownerName, data.ownerEmail, ip, ua, 24);
+    const limits = getStoreLimits(db, newBizId);
+
     res.status(201).json({
       ok: true,
-      message: 'Arizangiz qabul qilindi! Super Admin tasdiqlagach do‘kon kabinetiga kirishingiz mumkin.',
+      token,
+      message: 'Biznesingiz muvaffaqiyatli yaratildi!',
+      store: {
+        mode: 'owner',
+        businessId: newBizId,
+        businessName: data.name,
+        ownerName: data.ownerName,
+        ownerEmail: data.ownerEmail,
+        businessType: data.businessType,
+        city: data.city,
+        status: 'active',
+        ...limits,
+      },
     });
   });
 

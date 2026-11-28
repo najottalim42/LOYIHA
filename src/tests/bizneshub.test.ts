@@ -507,4 +507,41 @@ describe('BiznesHub Super Admin Control Center', () => {
     expect(blockedOwnerCall.status).toBe(403);
     expect(blockedOwnerCall.body.code).toBe('BUSINESS_SUSPENDED');
   });
+
+  it('allows self-serve business creation that immediately opens Store/POS dashboard and appears in Super Admin', async () => {
+    const regRes = await jsonReq(baseUrl, '/api/store/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Andijon Baraka Savdo',
+        ownerName: 'Abdurashid',
+        ownerEmail: 'abdurashid.store@test.uz',
+        ownerPhone: '+998904821011',
+        businessType: 'Oziq-ovqat',
+        city: 'Andijon',
+        planCode: 'BUSINESS',
+        password: 'StorePass2026',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.token).toBeTruthy();
+    expect(regRes.body.store.businessName).toBe('Andijon Baraka Savdo');
+    expect(regRes.body.store.mode).toBe('owner');
+
+    const newStoreToken = regRes.body.token;
+    const newBizId = regRes.body.store.businessId;
+
+    // Immediately has access to Store overview & POS/products
+    const overviewRes = await jsonReq(baseUrl, '/api/store/overview', {}, newStoreToken);
+    expect(overviewRes.status).toBe(200);
+    expect(overviewRes.body.business.id).toBe(newBizId);
+
+    // Strictly blocked from Super Admin APIs
+    const adminCheck = await jsonReq(baseUrl, '/api/admin/businesses', {}, newStoreToken);
+    expect(adminCheck.status).toBe(401);
+
+    // Super Admin immediately sees the new business in Businesses list
+    const adminList = await jsonReq(baseUrl, '/api/admin/businesses?q=Andijon', {}, ownerToken);
+    expect(adminList.status).toBe(200);
+    expect(adminList.body.businesses.some((b: any) => b.id === newBizId && b.status === 'active')).toBe(true);
+  });
 });
