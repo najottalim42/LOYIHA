@@ -48,9 +48,40 @@ export interface PlatformSettingsInfo {
   require_strong_password: number;
 }
 
+const SESSION_STORAGE_KEY = 'bizneshub_session_meta';
+
+function saveSessionMeta(meta: { token: string; kind: 'admin' | 'store'; businessId?: number | null } | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!meta) {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(meta));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readSessionMeta(): { token: string; kind: 'admin' | 'store'; businessId?: number | null } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.token === 'string' && (parsed.kind === 'admin' || parsed.kind === 'store')) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 interface AdminContextValue {
   admin: AdminUserSession | null;
   storeOwner: StoreOwnerSession | null;
+  restoring: boolean;
   selectedStoreId: number | null;
   setSelectedStoreId: (id: number | null) => void;
   platform: PlatformSettingsInfo | null;
@@ -70,6 +101,7 @@ const AdminContext = createContext<AdminContextValue | null>(null);
 export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [admin, setAdmin] = useState<AdminUserSession | null>(null);
   const [storeOwner, setStoreOwner] = useState<StoreOwnerSession | null>(null);
+  const [restoring, setRestoring] = useState<boolean>(() => Boolean(readSessionMeta()));
   const [selectedStoreId, setSelectedStoreIdState] = useState<number | null>(null);
   const [platform, setPlatform] = useState<PlatformSettingsInfo | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -88,6 +120,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      saveSessionMeta(null);
       setAuthToken(null);
       setActiveBusinessId(null);
       setAdmin(null);
@@ -95,6 +128,52 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSelectedStoreIdState(null);
     });
     return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
+    const saved = readSessionMeta();
+    if (!saved) {
+      setRestoring(false);
+      return;
+    }
+    let cancelled = false;
+    setAuthToken(saved.token);
+    if (saved.businessId) {
+      setActiveBusinessId(saved.businessId);
+      setSelectedStoreIdState(saved.businessId);
+    }
+    (async () => {
+      try {
+        if (saved.kind === 'store') {
+          const res = await apiFetch<{ store: StoreOwnerSession }>('/api/store/auth/me');
+          if (!cancelled) {
+            setStoreOwner(res.store);
+            setActiveBusinessId(res.store.businessId);
+            setSelectedStoreIdState(res.store.businessId);
+          }
+        } else {
+          const res = await apiFetch<{ admin: AdminUserSession; platform: PlatformSettingsInfo }>('/api/admin/auth/me');
+          if (!cancelled) {
+            setAdmin(res.admin);
+            if (res.platform) setPlatform(res.platform);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          saveSessionMeta(null);
+          setAuthToken(null);
+          setActiveBusinessId(null);
+          setAdmin(null);
+          setStoreOwner(null);
+          setSelectedStoreIdState(null);
+        }
+      } finally {
+        if (!cancelled) setRestoring(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -113,6 +192,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStoreOwner(null);
     setAdmin(nextAdmin);
     if (nextPlatform) setPlatform(nextPlatform);
+    saveSessionMeta(token && nextAdmin ? { token, kind: 'admin' } : null);
   };
 
   const setStoreSessionPayload = (token: string | null, nextStore: StoreOwnerSession | null) => {
@@ -120,6 +200,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAdmin(null);
     setStoreOwner(nextStore);
     setSelectedStoreId(nextStore?.businessId ?? null);
+    saveSessionMeta(token && nextStore ? { token, kind: 'store', businessId: nextStore.businessId } : null);
   };
 
   const refreshMe = async () => {
@@ -147,6 +228,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore
     }
+    saveSessionMeta(null);
     setAuthToken(null);
     setActiveBusinessId(null);
     setAdmin(null);
@@ -165,6 +247,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         admin,
         storeOwner,
+        restoring,
         selectedStoreId,
         setSelectedStoreId,
         platform,

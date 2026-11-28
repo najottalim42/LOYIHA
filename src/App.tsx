@@ -20,25 +20,72 @@ import { StorePosPage } from './pages/store/StorePosPage.tsx';
 import { StoreProductsInventoryPage } from './pages/store/StoreProductsInventoryPage.tsx';
 import { StoreCrmBranchesPage } from './pages/store/StoreCrmBranchesPage.tsx';
 
+const isStorePage = (page: AdminNavKey) => page.startsWith('store_');
+
 const SuperAdminControlCenter: React.FC = () => {
-  const { admin, storeOwner, setSelectedStoreId, hasPermission } = useAdmin();
+  const { admin, storeOwner, restoring, setSelectedStoreId, hasPermission } = useAdmin();
   const [activePage, setActivePage] = useState<AdminNavKey>('dashboard');
+
+  const defaultAdminPage: AdminNavKey = hasPermission('dashboard:view')
+    ? 'dashboard'
+    : hasPermission('finance:view')
+      ? 'finance'
+      : hasPermission('monitoring:view')
+        ? 'monitoring'
+        : 'profile';
+
+  const canAccessAdminPage = (page: AdminNavKey): boolean => {
+    if (isStorePage(page)) return hasPermission('dashboard:view') || hasPermission('businesses:manage');
+    switch (page) {
+      case 'dashboard':
+        return hasPermission('dashboard:view');
+      case 'businesses':
+        return hasPermission('dashboard:view') || hasPermission('businesses:manage');
+      case 'subscriptions':
+        return hasPermission('dashboard:view') || hasPermission('subscriptions:manage');
+      case 'finance':
+        return hasPermission('finance:view');
+      case 'platform':
+        return hasPermission('platform:settings');
+      case 'admins':
+        return hasPermission('admins:manage');
+      case 'monitoring':
+        return hasPermission('monitoring:view');
+      case 'profile':
+      default:
+        return true;
+    }
+  };
 
   useEffect(() => {
     if (storeOwner) {
-      setActivePage('store_dashboard');
+      setActivePage((prev) => (isStorePage(prev) ? prev : 'store_dashboard'));
       return;
     }
-    if (!admin) return;
-    if (hasPermission('dashboard:view')) setActivePage('dashboard');
-    else if (hasPermission('finance:view')) setActivePage('finance');
-    else if (hasPermission('monitoring:view')) setActivePage('monitoring');
-    else setActivePage('profile');
+    if (admin) {
+      setActivePage(defaultAdminPage);
+    }
   }, [admin?.adminId, storeOwner?.businessId]);
+
+  if (restoring) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-sm text-slate-500 dark:bg-[#090D16] dark:text-slate-400">
+        Yuklanmoqda...
+      </div>
+    );
+  }
 
   if (!admin && !storeOwner) {
     return <AuthPage />;
   }
+
+  const effectivePage: AdminNavKey = storeOwner
+    ? isStorePage(activePage)
+      ? activePage
+      : 'store_dashboard'
+    : canAccessAdminPage(activePage)
+      ? activePage
+      : defaultAdminPage;
 
   const handleOpenStore = (businessId: number) => {
     setSelectedStoreId(businessId);
@@ -46,7 +93,7 @@ const SuperAdminControlCenter: React.FC = () => {
   };
 
   const renderPage = () => {
-    switch (activePage) {
+    switch (effectivePage) {
       case 'businesses':
         return <BusinessesPage onOpenStore={handleOpenStore} />;
       case 'subscriptions':
@@ -80,7 +127,7 @@ const SuperAdminControlCenter: React.FC = () => {
   };
 
   return (
-    <AdminShell activePage={activePage} onNavigate={setActivePage}>
+    <AdminShell activePage={effectivePage} onNavigate={setActivePage}>
       {renderPage()}
     </AdminShell>
   );
