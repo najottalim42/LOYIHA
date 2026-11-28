@@ -1,0 +1,8 @@
+{
+  "name": "SavdoOS",
+  "description": "O'zbekistondagi chakana savdo bizneslari uchun ko'p ijarachili boshqaruv, POS va biznes avtomatlashtirish SaaS platformasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
