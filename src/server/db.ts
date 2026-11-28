@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export type DB = DatabaseSync;
@@ -8,11 +9,12 @@ let singletonDb: DB | null = null;
 let activeDbPath = '';
 
 export function createDatabase(dbPath?: string): DB {
+  const defaultDir = process.env.VERCEL ? os.tmpdir() : path.resolve(process.cwd(), 'data');
   const targetPath =
     dbPath ||
     process.env.BIZNESHUB_DB_PATH ||
     process.env.SAVDOOS_DB_PATH ||
-    path.resolve(process.cwd(), 'data', 'bizneshub.db');
+    path.join(defaultDir, 'bizneshub.db');
   if (targetPath !== ':memory:') {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   }

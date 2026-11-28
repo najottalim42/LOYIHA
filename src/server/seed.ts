@@ -80,13 +80,21 @@ export function seedSystemDefaults(db: DB): void {
     const envEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
     const envPassword = process.env.SUPER_ADMIN_PASSWORD?.trim();
     if (envEmail && envPassword) {
-      const existing = db.prepare(`SELECT id FROM admin_users WHERE email = ?`).get(envEmail);
+      const existing = db.prepare(`SELECT id FROM admin_users WHERE email = ?`).get(envEmail) as
+        | { id: number }
+        | undefined;
+      const { hash, salt } = hashPassword(envPassword);
       if (!existing) {
-        const { hash, salt } = hashPassword(envPassword);
         db.prepare(
           `INSERT INTO admin_users (email, password_hash, password_salt, full_name, admin_role, permissions_json, status)
            VALUES (?, ?, ?, 'Platform Owner', 'platform_owner', ?, 'active')`
         ).run(envEmail, hash, salt, JSON.stringify(ADMIN_PERMISSIONS.map((p) => p.code)));
+      } else {
+        db.prepare(
+          `UPDATE admin_users
+           SET password_hash = ?, password_salt = ?, status = 'active', failed_login_count = 0, locked_until = NULL, updated_at = datetime('now')
+           WHERE id = ?`
+        ).run(hash, salt, existing.id);
       }
     }
   });

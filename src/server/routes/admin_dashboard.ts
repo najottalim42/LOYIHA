@@ -234,6 +234,187 @@ export function createAdminDashboardRouter() {
     res.json({ businesses: filtered });
   });
 
+  router.post('/businesses', requireAdminPermission('businesses:manage'), (req, res) => {
+    const schema = z.object({
+      name: z.string().trim().min(2, 'Biznes nomi kamida 2 ta belgi bo‘lsin').max(120),
+      ownerName: z.string().trim().min(2, 'Egasi F.I.Sh. kamida 2 ta belgi bo‘lsin').max(100),
+      ownerEmail: z.string().trim().email('Email manzili noto‘g‘ri').max(120),
+      ownerPhone: z.string().trim().max(32).optional().default(''),
+      businessType: z.string().trim().min(2).max(80).default('Chakana savdo'),
+      city: z.string().trim().min(2).max(60).default('Toshkent'),
+      address: z.string().trim().max(200).optional().default(''),
+      inn: z.string().trim().max(32).optional().default(''),
+      planCode: z.string().trim().min(2).max(40).default('STARTER'),
+      billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
+      initialStatus: z.enum(['active', 'pending_approval']).default('active'),
+      branchesCount: z.number().int().min(1).max(1000).default(1),
+      usersCount: z.number().int().min(1).max(10000).default(1),
+      notes: z.string().trim().max(500).optional().default(''),
+      recordInitialPayment: z.boolean().default(false),
+      paymentProvider: z.enum(['click', 'payme', 'uzum', 'bank_transfer', 'manual_admin']).default('manual_admin'),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Biznes ma‘lumotlari noto‘g‘ri' });
+    }
+
+    const data = parsed.data;
+    const auth = (req as AuthedAdminRequest).adminAuth!;
+    const db = (req as AuthedAdminRequest).db;
+    const ip = getClientIp(req);
+
+    const existingEmail = db
+      .prepare(`SELECT id FROM businesses WHERE lower(owner_email) = lower(?)`)
+      .get(data.ownerEmail) as { id: number } | undefined;
+    if (existingEmail) {
+      return res.status(409).json({ error: 'Ushbu email bilan biznes allaqachon ro‘yxatdan o‘tgan' });
+    }
+
+    const plan = db
+      .prepare(
+        `SELECT id, code, name, monthly_price_uzs, annual_price_uzs, duration_days
+         FROM subscription_plans WHERE code = ?`
+      )
+      .get(data.planCode) as
+      | {
+          id: number;
+          code: string;
+          name: string;
+          monthly_price_uzs: number;
+          annual_price_uzs: number;
+          duration_days: number;
+        }
+      | undefined;
+
+    if (!plan) {
+      return res.status(400).json({ error: 'Tanlangan obuna tarifi topilmadi' });
+    }
+
+    const baseSlug =
+      data.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'biznes';
+    let slug = baseSlug;
+    let suffix = 1;
+    while (db.prepare(`SELECT id FROM businesses WHERE slug = ?`).get(slug)) {
+      suffix += 1;
+      slug = `${baseSlug}-${suffix}`;
+    }
+
+    const settings = db.prepare(`SELECT default_trial_days FROM platform_settings WHERE id = 1`).get() as
+      | { default_trial_days: number }
+      | undefined;
+    const trialDays = Math.max(1, settings?.default_trial_days ?? 14);
+    const paidDays = data.billingCycle === 'annual' ? 365 : Math.max(1, plan.duration_days || 30);
+
+    const isPaidActive = data.initialStatus === 'active' && data.recordInitialPayment;
+    const subStatus = isPaidActive ? 'active' : 'trial';
+    const endDateIso = new Date(Date.now() + (isPaidActive ? paidDays : trialDays) * 86400000).toISOString();
+    const trialEndIso = isPaidActive ? null : endDateIso;
+
+    let createdBusinessId = 0;
+
+    withTransaction(db, () => {
+      const bizRes = db
+        .prepare(
+          `INSERT INTO businesses (
+             name, slug, owner_name, owner_email, owner_phone, business_type, city, address, inn,
+             status, approved_by, approved_at, users_count, branches_count, monthly_gmv_uzs, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+        )
+        .run(
+          data.name,
+          slug,
+          data.ownerName,
+          data.ownerEmail.toLowerCase(),
+          data.ownerPhone || null,
+          data.businessType,
+          data.city,
+          data.address || null,
+          data.inn || null,
+          data.initialStatus,
+          data.initialStatus === 'active' ? auth.adminId : null,
+          data.initialStatus === 'active' ? new Date().toISOString() : null,
+          data.usersCount,
+          data.branchesCount,
+          data.notes || null
+        );
+      createdBusinessId = Number(bizRes.lastInsertRowid);
+
+      const subRes = db
+        .prepare(
+          `INSERT INTO business_subscriptions (
+             business_id, plan_id, billing_cycle, status, auto_renew, trial_ends_at, current_period_end
+           ) VALUES (?, ?, ?, ?, 1, ?, ?)`
+        )
+        .run(createdBusinessId, plan.id, data.billingCycle, subStatus, trialEndIso, endDateIso);
+      const subId = Number(subRes.lastInsertRowid);
+
+      if (isPaidActive) {
+        const payAmount = data.billingCycle === 'annual' ? plan.annual_price_uzs : plan.monthly_price_uzs;
+        db.prepare(
+          `INSERT INTO subscription_payments (
+             business_id, subscription_id, plan_code, amount_uzs, provider, status, provider_tx_id, paid_at, notes
+           ) VALUES (?, ?, ?, ?, ?, 'successful', ?, datetime('now'), ?)`
+        ).run(
+          createdBusinessId,
+          subId,
+          plan.code,
+          payAmount,
+          data.paymentProvider,
+          `ADM-${createdBusinessId}-${Date.now()}`,
+          `Super Admin (${auth.email}) tomonidan ro‘yxatga olishda qayd etildi`
+        );
+      }
+
+      writeAdminAuditLog(db, {
+        adminId: auth.adminId,
+        adminEmail: auth.email,
+        action: 'business.created',
+        entityType: 'business',
+        entityId: createdBusinessId,
+        businessId: createdBusinessId,
+        details: {
+          businessName: data.name,
+          ownerEmail: data.ownerEmail.toLowerCase(),
+          planCode: plan.code,
+          initialStatus: data.initialStatus,
+          recordInitialPayment: isPaidActive,
+        },
+        ipAddress: ip,
+      });
+
+      writeSystemLog(db, {
+        category: 'system',
+        severity: 'info',
+        title: 'Yangi biznes qo‘shildi',
+        message: `${data.name} (${plan.name}) Super Admin ${auth.email} tomonidan tizimga qo‘shildi.`,
+        actorAdminId: auth.adminId,
+        businessId: createdBusinessId,
+        ipAddress: ip,
+      });
+
+      db.prepare(
+        `INSERT INTO system_notifications (title, message, severity, entity_type, entity_id)
+         VALUES (?, ?, 'info', 'business', ?)`
+      ).run(
+        'Yangi biznes qo‘shildi',
+        `${data.name} (${data.ownerName}) tizimda ro‘yxatdan o‘tkazildi.`,
+        String(createdBusinessId)
+      );
+    });
+
+    res.status(201).json({
+      ok: true,
+      id: createdBusinessId,
+      slug,
+      status: data.initialStatus,
+    });
+  });
+
   router.get('/businesses/:id', requireAdminPermission('dashboard:view'), (req, res) => {
     const bizId = Number(req.params.id);
     if (!Number.isInteger(bizId) || bizId <= 0) return res.status(400).json({ error: 'Noto‘g‘ri biznes ID' });

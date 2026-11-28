@@ -37,7 +37,9 @@ export const AuthPage: React.FC = () => {
           setEmail('');
         }
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        setError(err?.message || 'Backend API serveri bilan bog‘lanib bo‘lmadi');
+      });
 
     apiFetch<{ enabled: boolean; accounts: Array<{ email: string; full_name: string; admin_role: string }> }>(
       '/api/admin/auth/demo-accounts'
@@ -69,25 +71,11 @@ export const AuthPage: React.FC = () => {
     }
   };
 
-  const handleQuickDemo = async (demoEmail: string) => {
+  const handleQuickDemo = (demoEmail: string) => {
     setError(null);
+    setNotice('Email tanlandi. Administrator parolini kiriting.');
     setEmail(demoEmail);
-    setPassword('BiznesAdmin2026!');
-    setLoading(true);
-    try {
-      const res = await apiFetch<{ token: string; admin: AdminUserSession; platform: PlatformSettingsInfo }>(
-        '/api/admin/auth/login',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: demoEmail, password: 'BiznesAdmin2026!' }),
-        }
-      );
-      setSessionPayload(res.token, res.admin, res.platform);
-    } catch (err: any) {
-      setError(err.message || 'Kirishda xatolik');
-    } finally {
-      setLoading(false);
-    }
+    setPassword('');
   };
 
   const handleSetup = async (e: React.FormEvent) => {

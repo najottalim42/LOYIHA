@@ -117,6 +117,53 @@ describe('BiznesHub Super Admin Control Center', () => {
     expect(dash.body.kpis.totalBusinesses).toBeGreaterThanOrEqual(10);
     expect(dash.body.revenueChart.length).toBe(6);
 
+    const createdBiz = await jsonReq(
+      baseUrl,
+      '/api/admin/businesses',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Samarqand Mega Savdo',
+          ownerName: 'Otabek Tursunov',
+          ownerEmail: 'otabek@megamarket.uz',
+          ownerPhone: '+998901234567',
+          businessType: 'Elektronika',
+          city: 'Samarqand',
+          planCode: 'PRO',
+          billingCycle: 'monthly',
+          initialStatus: 'active',
+          branchesCount: 2,
+          usersCount: 8,
+          recordInitialPayment: true,
+          paymentProvider: 'payme',
+        }),
+      },
+      ownerToken
+    );
+    expect(createdBiz.status).toBe(201);
+    expect(createdBiz.body.id).toBeGreaterThan(0);
+
+    const createdDetail = await jsonReq(baseUrl, `/api/admin/businesses/${createdBiz.body.id}`, {}, ownerToken);
+    expect(createdDetail.status).toBe(200);
+    expect(createdDetail.body.business.name).toBe('Samarqand Mega Savdo');
+    expect(createdDetail.body.business.subscription_status).toBe('active');
+    expect(createdDetail.body.payments.length).toBe(1);
+
+    const dupBiz = await jsonReq(
+      baseUrl,
+      '/api/admin/businesses',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Duplicate Market',
+          ownerName: 'Other Owner',
+          ownerEmail: 'otabek@megamarket.uz',
+        }),
+      },
+      ownerToken
+    );
+    expect(dupBiz.status).toBe(409);
+
     const list = await jsonReq(baseUrl, '/api/admin/businesses?status=pending_approval', {}, ownerToken);
     expect(list.status).toBe(200);
     expect(list.body.businesses.length).toBeGreaterThanOrEqual(1);

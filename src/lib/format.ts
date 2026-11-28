@@ -42,6 +42,7 @@ export const ACTION_LABELS_UZ: Record<string, string> = {
   'admin.created': 'Yangi admin qo‘shildi',
   'admin.permissions_updated': 'Admin ruxsatlari tahrirlandi',
   'admin.deleted': 'Admin o‘chirildi',
+  'business.created': 'Yangi biznes qo‘shildi',
   'business.approved': 'Biznes tasdiqlandi',
   'business.rejected': 'Biznes arizasi rad etildi',
   'business.suspended': 'Biznes bloklandi',

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Ban, Check, Eye, Play, Search, Trash2, XCircle } from 'lucide-react';
+import { Ban, Check, Eye, Play, Plus, Search, Trash2, XCircle } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import {
   ACTION_LABELS_UZ,
@@ -37,6 +37,29 @@ export const BusinessesPage: React.FC = () => {
   const [rejectReason, setRejectReason] = useState('Ro‘yxatdan o‘tish ma‘lumotlari (STIR / telefon) tasdiqlanmadi.');
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
 
+  const [plans, setPlans] = useState<any[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createForm, setCreateForm] = useState({
+    name: '',
+    ownerName: '',
+    ownerEmail: '',
+    ownerPhone: '+998 ',
+    businessType: 'Chakana savdo',
+    city: 'Toshkent',
+    address: '',
+    inn: '',
+    planCode: 'BUSINESS',
+    billingCycle: 'monthly' as 'monthly' | 'annual',
+    initialStatus: 'active' as 'active' | 'pending_approval',
+    branchesCount: 1,
+    usersCount: 3,
+    recordInitialPayment: false,
+    paymentProvider: 'manual_admin' as 'click' | 'payme' | 'uzum' | 'bank_transfer' | 'manual_admin',
+    notes: '',
+  });
+
   const loadBusinesses = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -45,8 +68,16 @@ export const BusinessesPage: React.FC = () => {
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (planFilter !== 'all') params.set('planCode', planFilter);
       if (search.trim()) params.set('q', search.trim());
-      const res = await apiFetch<{ businesses: any[] }>(`/api/admin/businesses?${params.toString()}`);
-      setBusinesses(res.businesses || []);
+      const [bizRes, plansRes] = await Promise.all([
+        apiFetch<{ businesses: any[] }>(`/api/admin/businesses?${params.toString()}`),
+        apiFetch<{ plans: any[] }>('/api/admin/plans'),
+      ]);
+      setBusinesses(bizRes.businesses || []);
+      const fetchedPlans = plansRes.plans || [];
+      setPlans(fetchedPlans);
+      if (fetchedPlans.length > 0 && !fetchedPlans.some((p) => p.code === createForm.planCode)) {
+        setCreateForm((prev) => ({ ...prev, planCode: fetchedPlans[0].code }));
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -162,6 +193,52 @@ export const BusinessesPage: React.FC = () => {
     }
   };
 
+  const handleCreateBusiness = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreating(true);
+    setCreateError(null);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch('/api/admin/businesses', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...createForm,
+          branchesCount: Number(createForm.branchesCount) || 1,
+          usersCount: Number(createForm.usersCount) || 1,
+          recordInitialPayment:
+            createForm.initialStatus === 'active' ? createForm.recordInitialPayment : false,
+        }),
+      });
+      const createdName = createForm.name;
+      setCreateOpen(false);
+      setCreateForm({
+        name: '',
+        ownerName: '',
+        ownerEmail: '',
+        ownerPhone: '+998 ',
+        businessType: 'Chakana savdo',
+        city: 'Toshkent',
+        address: '',
+        inn: '',
+        planCode: plans[0]?.code || 'BUSINESS',
+        billingCycle: 'monthly',
+        initialStatus: 'active',
+        branchesCount: 1,
+        usersCount: 3,
+        recordInitialPayment: false,
+        paymentProvider: 'manual_admin',
+        notes: '',
+      });
+      setNotice(`"${createdName}" biznesi muvaffaqiyatli qo‘shildi.`);
+      await loadBusinesses();
+    } catch (err: any) {
+      setCreateError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const filterTabs: Array<{ key: StatusFilter; label: string }> = [
     { key: 'all', label: 'Barchasi' },
     { key: 'pending_approval', label: 'Kutilmoqda' },
@@ -172,13 +249,29 @@ export const BusinessesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Global Bizneslar Nazorati
-        </h1>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Ro‘yxatdan o‘tgan barcha bizneslarni ko‘rish, arizalarni tasdiqlash/rad etish, faollashtirish, bloklash va o‘chirish
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Global Bizneslar Nazorati
+          </h1>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Ro‘yxatdan o‘tgan barcha bizneslarni ko‘rish, yangi biznes qo‘shish, tasdiqlash, faollashtirish, bloklash va o‘chirish
+          </p>
+        </div>
+
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setCreateError(null);
+              setCreateOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            Biznes qo‘shish
+          </button>
+        )}
       </div>
 
       {error && (
@@ -218,10 +311,20 @@ export const BusinessesPage: React.FC = () => {
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               <option value="all">Barcha tariflar</option>
-              <option value="STARTER">Starter</option>
-              <option value="BUSINESS">Business</option>
-              <option value="PRO">Pro</option>
-              <option value="ENTERPRISE">Enterprise</option>
+              {plans.length > 0 ? (
+                plans.map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {p.name}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="STARTER">Starter</option>
+                  <option value="BUSINESS">Business</option>
+                  <option value="PRO">Pro</option>
+                  <option value="ENTERPRISE">Enterprise</option>
+                </>
+              )}
             </select>
 
             <div className="relative">
@@ -566,6 +669,271 @@ export const BusinessesPage: React.FC = () => {
               className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
             >
               Arizani rad etish
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create Business Modal */}
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Yangi biznes qo‘shish"
+        subtitle="Platformaga yangi biznes va boshlang‘ich obuna rejasini biriktirish"
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleCreateBusiness} className="space-y-4">
+          {createError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
+              {createError}
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Biznes nomi *
+              </label>
+              <input
+                required
+                value={createForm.name}
+                onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                placeholder="Masalan: Registon Tekstil"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Biznes sohasi
+              </label>
+              <input
+                required
+                value={createForm.businessType}
+                onChange={(e) => setCreateForm({ ...createForm, businessType: e.target.value })}
+                placeholder="Kiyim-kechak, Elektronika..."
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Egasi F.I.Sh. *
+              </label>
+              <input
+                required
+                value={createForm.ownerName}
+                onChange={(e) => setCreateForm({ ...createForm, ownerName: e.target.value })}
+                placeholder="Akmaljon Karimov"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Egasi emaili *
+              </label>
+              <input
+                required
+                type="email"
+                value={createForm.ownerEmail}
+                onChange={(e) => setCreateForm({ ...createForm, ownerEmail: e.target.value })}
+                placeholder="owner@biznes.uz"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Telefon raqami
+              </label>
+              <input
+                value={createForm.ownerPhone}
+                onChange={(e) => setCreateForm({ ...createForm, ownerPhone: e.target.value })}
+                placeholder="+998 90 123 45 67"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Shahar
+              </label>
+              <input
+                required
+                value={createForm.city}
+                onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
+                placeholder="Toshkent"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                STIR (INN)
+              </label>
+              <input
+                value={createForm.inn}
+                onChange={(e) => setCreateForm({ ...createForm, inn: e.target.value })}
+                placeholder="301234567"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Manzil
+              </label>
+              <input
+                value={createForm.address}
+                onChange={(e) => setCreateForm({ ...createForm, address: e.target.value })}
+                placeholder="Chilonzor tumani, 9-kvartal"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Obuna tarifi
+              </label>
+              <select
+                value={createForm.planCode}
+                onChange={(e) => setCreateForm({ ...createForm, planCode: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+              >
+                {plans.map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {p.name} ({formatUZS(p.monthly_price_uzs)}/oy)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Davriylik
+                </label>
+                <select
+                  value={createForm.billingCycle}
+                  onChange={(e) =>
+                    setCreateForm({ ...createForm, billingCycle: e.target.value as 'monthly' | 'annual' })
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="monthly">Oylik</option>
+                  <option value="annual">Yillik</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Boshlang‘ich holat
+                </label>
+                <select
+                  value={createForm.initialStatus}
+                  onChange={(e) =>
+                    setCreateForm({
+                      ...createForm,
+                      initialStatus: e.target.value as 'active' | 'pending_approval',
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="active">Faol</option>
+                  <option value="pending_approval">Tasdiq kutilmoqda</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Filiallar soni
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={createForm.branchesCount}
+                  onChange={(e) => setCreateForm({ ...createForm, branchesCount: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Xodimlar soni
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={createForm.usersCount}
+                  onChange={(e) => setCreateForm({ ...createForm, usersCount: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                />
+              </div>
+            </div>
+
+            {createForm.initialStatus === 'active' && (
+              <div className="flex flex-col justify-end rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-700">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={createForm.recordInitialPayment}
+                    onChange={(e) => setCreateForm({ ...createForm, recordInitialPayment: e.target.checked })}
+                    className="h-4 w-4 rounded accent-indigo-600"
+                  />
+                  Dastlabki to‘lovni qayd etish
+                </label>
+                {createForm.recordInitialPayment && (
+                  <select
+                    value={createForm.paymentProvider}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        paymentProvider: e.target.value as any,
+                      })
+                    }
+                    className="mt-2 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="manual_admin">Admin tomonidan (Naqd/Kassa)</option>
+                    <option value="bank_transfer">Bank o‘tkazmasi</option>
+                    <option value="click">Click</option>
+                    <option value="payme">Payme</option>
+                    <option value="uzum">Uzum Bank</option>
+                  </select>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Izoh (ixtiyoriy)
+            </label>
+            <textarea
+              rows={2}
+              value={createForm.notes}
+              onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
+              placeholder="Shartnoma raqami yoki qo‘shimcha ma‘lumot..."
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              Bekor qilish
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {creating ? 'Saqlanmoqda...' : 'Biznesni qo‘shish'}
             </button>
           </div>
         </form>
