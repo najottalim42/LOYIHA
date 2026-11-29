@@ -14,7 +14,7 @@ type AuthView = 'login' | 'forgot' | 'reset' | 'setup';
 type StoreView = 'login' | 'register';
 
 export const AuthPage: React.FC = () => {
-  const { setSessionPayload, setStoreSessionPayload, theme, toggleTheme } = useAdmin();
+  const { setSessionPayload, setStoreSessionPayload, authNotice, clearAuthNotice, theme, toggleTheme } = useAdmin();
   const [portal, setPortal] = useState<PortalMode>('store');
   const [view, setView] = useState<AuthView>('login');
   const [storeView, setStoreView] = useState<StoreView>('login');
@@ -91,6 +91,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    clearAuthNotice();
     setLoading(true);
     try {
       const res = await apiFetch<{ token: string; admin: AdminUserSession; platform: PlatformSettingsInfo }>(
@@ -118,6 +119,7 @@ export const AuthPage: React.FC = () => {
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearAuthNotice();
     setLoading(true);
     try {
       const res = await apiFetch<{ token: string; admin: AdminUserSession; platform: PlatformSettingsInfo }>(
@@ -194,6 +196,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    clearAuthNotice();
     setLoading(true);
     try {
       const res = await apiFetch<{ token: string; store: StoreOwnerSession }>('/api/store/auth/login', {
@@ -212,6 +215,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    clearAuthNotice();
     setLoading(true);
     try {
       const res = await apiFetch<{ ok: boolean; token?: string; store?: StoreOwnerSession; message: string }>(
@@ -413,9 +417,9 @@ export const AuthPage: React.FC = () => {
               </div>
             )}
 
-            {error && (
+            {(error || authNotice) && (
               <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
-                {error}
+                {error || authNotice}
               </div>
             )}
             {notice && (

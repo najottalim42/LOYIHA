@@ -82,6 +82,8 @@ interface AdminContextValue {
   admin: AdminUserSession | null;
   storeOwner: StoreOwnerSession | null;
   restoring: boolean;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
   selectedStoreId: number | null;
   setSelectedStoreId: (id: number | null) => void;
   platform: PlatformSettingsInfo | null;
@@ -102,6 +104,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [admin, setAdmin] = useState<AdminUserSession | null>(null);
   const [storeOwner, setStoreOwner] = useState<StoreOwnerSession | null>(null);
   const [restoring, setRestoring] = useState<boolean>(() => Boolean(readSessionMeta()));
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [selectedStoreId, setSelectedStoreIdState] = useState<number | null>(null);
   const [platform, setPlatform] = useState<PlatformSettingsInfo | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -119,13 +122,16 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [theme]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
+    setUnauthorizedHandler((reason) => {
       saveSessionMeta(null);
       setAuthToken(null);
       setActiveBusinessId(null);
       setAdmin(null);
       setStoreOwner(null);
       setSelectedStoreIdState(null);
+      if (reason) {
+        setAuthNotice(reason);
+      }
     });
     return () => setUnauthorizedHandler(null);
   }, []);
@@ -188,6 +194,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     nextAdmin: AdminUserSession | null,
     nextPlatform: PlatformSettingsInfo | null
   ) => {
+    setAuthNotice(null);
     setAuthToken(token);
     setStoreOwner(null);
     setAdmin(nextAdmin);
@@ -196,6 +203,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const setStoreSessionPayload = (token: string | null, nextStore: StoreOwnerSession | null) => {
+    setAuthNotice(null);
     setAuthToken(token);
     setAdmin(null);
     setStoreOwner(nextStore);
@@ -229,6 +237,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // ignore
     }
     saveSessionMeta(null);
+    setAuthNotice(null);
     setAuthToken(null);
     setActiveBusinessId(null);
     setAdmin(null);
@@ -248,6 +257,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         admin,
         storeOwner,
         restoring,
+        authNotice,
+        clearAuthNotice: () => setAuthNotice(null),
         selectedStoreId,
         setSelectedStoreId,
         platform,

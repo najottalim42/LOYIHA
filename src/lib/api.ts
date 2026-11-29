@@ -1,6 +1,6 @@
 let memoryToken: string | null = null;
 let activeBusinessId: number | null = null;
-let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandler: ((reason?: string) => void) | null = null;
 
 export function setAuthToken(token: string | null) {
   memoryToken = token;
@@ -18,7 +18,7 @@ export function getActiveBusinessId(): number | null {
   return activeBusinessId;
 }
 
-export function setUnauthorizedHandler(handler: (() => void) | null) {
+export function setUnauthorizedHandler(handler: ((reason?: string) => void) | null) {
   unauthorizedHandler = handler;
 }
 
@@ -65,7 +65,7 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
       !path.startsWith('/api/store/auth/login') &&
       !path.startsWith('/api/store/auth/register')
     ) {
-      unauthorizedHandler?.();
+      unauthorizedHandler?.(json?.error);
     }
     throw new ApiError(json?.error || `HTTP ${res.status}`, res.status, json);
   }
