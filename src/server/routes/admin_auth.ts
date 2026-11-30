@@ -28,7 +28,10 @@ export function createAdminAuthRouter() {
     const db = (req as AuthedAdminRequest).db;
     const countRow = db.prepare(`SELECT COUNT(*) AS count FROM admin_users`).get() as { count: number };
     const settings = db
-      .prepare(`SELECT platform_name, platform_logo_url, maintenance_mode, maintenance_message, default_language FROM platform_settings WHERE id = 1`)
+      .prepare(
+        `SELECT platform_name, platform_logo_url, maintenance_mode, maintenance_message, default_language, registration_enabled
+         FROM platform_settings WHERE id = 1`
+      )
       .get() as
       | {
           platform_name: string;
@@ -36,8 +39,13 @@ export function createAdminAuthRouter() {
           maintenance_mode: number;
           maintenance_message: string;
           default_language: string;
+          registration_enabled: number;
         }
       | undefined;
+
+    const plans = db
+      .prepare(`SELECT code, name, monthly_price_uzs FROM subscription_plans WHERE is_active = 1 ORDER BY monthly_price_uzs ASC`)
+      .all();
 
     res.json({
       needsSetup: countRow.count === 0,
@@ -46,6 +54,8 @@ export function createAdminAuthRouter() {
       maintenanceMode: settings?.maintenance_mode === 1,
       maintenanceMessage: settings?.maintenance_message || '',
       defaultLanguage: settings?.default_language || 'uz',
+      registrationEnabled: settings ? settings.registration_enabled === 1 : true,
+      plans,
     });
   });
 

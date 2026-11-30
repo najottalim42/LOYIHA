@@ -52,10 +52,23 @@ export const AuthPage: React.FC = () => {
   const [demoAccounts, setDemoAccounts] = useState<Array<{ email: string; full_name: string; admin_role: string }>>([]);
 
   useEffect(() => {
-    apiFetch<{ needsSetup: boolean; platformName: string; platformLogoUrl: string }>('/api/admin/auth/status')
+    apiFetch<{
+      needsSetup: boolean;
+      platformName: string;
+      platformLogoUrl: string;
+      registrationEnabled?: boolean;
+      plans?: Array<{ code: string; name: string; monthly_price_uzs: number }>;
+    }>('/api/admin/auth/status')
       .then((res) => {
         if (res.platformName) setPlatformName(res.platformName);
         if (res.platformLogoUrl) setPlatformLogoUrl(res.platformLogoUrl);
+        if (typeof res.registrationEnabled === 'boolean') {
+          setRegistrationEnabled(res.registrationEnabled);
+        }
+        if (res.plans?.length) {
+          setPublicPlans(res.plans);
+          setRegForm((prev) => ({ ...prev, planCode: res.plans![0].code }));
+        }
         if (res.needsSetup) {
           setView('setup');
           setEmail('');
@@ -64,7 +77,10 @@ export const AuthPage: React.FC = () => {
       .catch((err: any) => {
         setError(err?.message || 'Backend API serveri bilan bog‘lanib bo‘lmadi');
       });
+  }, []);
 
+  useEffect(() => {
+    if (portal !== 'admin' || demoAccounts.length > 0) return;
     apiFetch<{ enabled: boolean; accounts: Array<{ email: string; full_name: string; admin_role: string }> }>(
       '/api/admin/auth/demo-accounts'
     )
@@ -72,20 +88,7 @@ export const AuthPage: React.FC = () => {
         if (res.enabled) setDemoAccounts(res.accounts);
       })
       .catch(() => {});
-
-    apiFetch<{
-      registrationEnabled: boolean;
-      plans: Array<{ code: string; name: string; monthly_price_uzs: number }>;
-    }>('/api/store/auth/public-options')
-      .then((res) => {
-        setRegistrationEnabled(Boolean(res.registrationEnabled));
-        if (res.plans?.length) {
-          setPublicPlans(res.plans);
-          setRegForm((prev) => ({ ...prev, planCode: res.plans[0].code }));
-        }
-      })
-      .catch(() => {});
-  }, []);
+  }, [portal, demoAccounts.length]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
